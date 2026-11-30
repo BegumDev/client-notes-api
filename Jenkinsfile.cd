@@ -5,10 +5,6 @@ pipeline {
         string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag from CI build')
     }
 
-    environment {
-        IMAGE_NAME = "begumdev/client-notes-api"
-    }
-
     stages {
         stage('Checkout') {
             steps {
@@ -16,25 +12,32 @@ pipeline {
             }
         }
 
-        stage('Pull Image from Docker Hub') {
+        stage('Deploy to AWS EC2') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh """
-                        echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
-                        docker pull ${IMAGE_NAME}:${params.IMAGE_TAG}
-                        docker logout
-                    """
-                }
-            }
-        }
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    string(credentialsId: 'ec2-host', variable: 'EC2_HOST'),
+                    usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS'),
+                    usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
+                ]) {
+                    sh '''
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" "mkdir -p ~/client-notes-api"
+                        scp -i "$SSH_KEY" -o StrictHostKeyChecking=no docker-compose.yml "$SSH_USER@$EC2_HOST:~/client-notes-api/docker-compose.yml"
 
-        stage('Deploy') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
-                    sh """
-                        IMAGE_TAG=${params.IMAGE_TAG} docker compose up -d --remove-orphans
-                        docker image prune -f
-                    """
+                        echo "$DOCKER_PASS" | ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" \
+                            "docker login -u '$DOCKER_USER' --password-stdin"
+
+                        printf "IMAGE_TAG=%s\nDB_USER=%s\nDB_PASSWORD=%s\n" "$IMAGE_TAG" "$DB_USER" "$DB_PASSWORD" | \
+                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" '
+                            cd ~/client-notes-api && \
+                            cat > .env && \
+                            chmod 600 .env && \
+                            docker compose pull && \
+                            docker compose up -d --remove-orphans && \
+                            docker logout && \
+                            docker image prune -f
+                        '
+                    '''
                 }
             }
         }
