@@ -11,6 +11,7 @@ pipeline {
                 docker {
                     image 'maven:3.9.9-eclipse-temurin-21'
                     args '-v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true'
+                    reuseNode true
                 }
             }
             stages {
