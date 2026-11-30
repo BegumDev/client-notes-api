@@ -15,25 +15,18 @@ pipeline {
                 }
             }
             stages {
-                stage('Checkout') {
-                    steps {
-                        checkout scm
-                    }
-                }
-
                 stage('Build') {
                     steps {
-                        sh 'mvn -B -Dmaven.repo.local=.m2/repository clean package -DskipTests'
+                        sh 'mvn -B -Dmaven.repo.local=.m2/repository package -DskipTests'
                     }
                 }
-
                 stage('Test') {
                     steps {
                         sh 'mvn -B -Dmaven.repo.local=.m2/repository test'
                     }
                     post {
                         always {
-                            junit allowEmptyResults: true, testResults: 'target/surefire-reports/*.xml'
+                            junit '**/target/surefire-reports/*.xml'
                         }
                     }
                 }
@@ -41,25 +34,27 @@ pipeline {
         }
 
         stage('Build & Push Docker Image') {
-            when {
-                expression {
-                    return env.GIT_BRANCH == 'origin/main' || env.BRANCH_NAME == 'main'
-                }
-            }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                     sh """
                         echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
-                        docker build \
-                          -t ${IMAGE_NAME}:${env.BUILD_NUMBER} \
-                          -t ${IMAGE_NAME}:latest \
-                          .
+                        docker build -t ${IMAGE_NAME}:${env.BUILD_NUMBER} -t ${IMAGE_NAME}:latest .
                         docker push ${IMAGE_NAME}:${env.BUILD_NUMBER}
                         docker push ${IMAGE_NAME}:latest
                         docker logout
                     """
                 }
             }
+        }
+    }
+
+    post {
+        success {
+            build job: 'client-notes-cd',
+                  wait: false,
+                  parameters: [
+                      string(name: 'IMAGE_TAG', value: "${env.BUILD_NUMBER}")
+                  ]
         }
     }
 }

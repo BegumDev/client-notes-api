@@ -3,13 +3,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: clientnotes
-      POSTGRES_USER: notesuser
-      POSTGRES_PASSWORD: notespass
+      POSTGRES_DB: ${DB_NAME:-clientnotes}
+      POSTGRES_USER: ${DB_USER:-notesuser}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U notesuser -d clientnotes"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-notesuser} -d ${DB_NAME:-clientnotes}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -17,18 +17,15 @@ services:
       - notes-net
 
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: begumdev/client-notes-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
     ports:
       - "8085:8080"
     environment:
       QUARKUS_PROFILE: prod
-      DB_URL: jdbc:postgresql://db:5432/clientnotes
-      DB_USER: notesuser
-      DB_PASSWORD: notespass
+      DB_URL: jdbc:postgresql://db:5432/${DB_NAME:-clientnotes}
+      DB_USER: ${DB_USER:-notesuser}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     depends_on:
       db:
         condition: service_healthy

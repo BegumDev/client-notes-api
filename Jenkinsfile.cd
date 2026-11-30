@@ -1,7 +1,5 @@
 pipeline {
-    agent {
-        label 'docker-agent'
-    }
+    agent any
 
     parameters {
         string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag from CI build')
@@ -12,6 +10,12 @@ pipeline {
     }
 
     stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
         stage('Pull Image from Docker Hub') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
@@ -26,9 +30,12 @@ pipeline {
 
         stage('Deploy') {
             steps {
-                sh """
-                    IMAGE_TAG=${params.IMAGE_TAG} docker compose up -d
-                """
+                withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
+                    sh """
+                        IMAGE_TAG=${params.IMAGE_TAG} docker compose up -d --remove-orphans
+                        docker image prune -f
+                    """
+                }
             }
         }
     }
