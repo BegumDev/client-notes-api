@@ -1,5 +1,5 @@
 pipeline {
-    agent none
+    agent any
 
     environment {
         IMAGE_NAME = "begumdev/client-notes-api"
@@ -10,8 +10,7 @@ pipeline {
             agent {
                 docker {
                     image 'maven:3.9.9-eclipse-temurin-21'
-                    label 'docker-agent'
-                    args '-v /var/run/docker.sock:/var/run/docker.sock --group-add 1001 -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true'
+                    args '-v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal -e TESTCONTAINERS_RYUK_DISABLED=true'
                 }
             }
             stages {
@@ -41,9 +40,6 @@ pipeline {
         }
 
         stage('Build & Push Docker Image') {
-            agent {
-                label 'docker-agent'
-            }
             when {
                 expression {
                     return env.GIT_BRANCH == 'origin/main' || env.BRANCH_NAME == 'main'
@@ -62,22 +58,6 @@ pipeline {
                         docker logout
                     """
                 }
-            }
-        }
-
-        stage('Trigger CD') {
-            agent {
-                label 'docker-agent'
-            }
-            when {
-                expression {
-                    return env.GIT_BRANCH == 'origin/main' || env.BRANCH_NAME == 'main'
-                }
-            }
-            steps {
-                build job: 'client-notes-cd',
-                      parameters: [string(name: 'IMAGE_TAG', value: "${env.BUILD_NUMBER}")],
-                      wait: false
             }
         }
     }
