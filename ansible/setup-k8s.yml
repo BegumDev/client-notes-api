@@ -1,0 +1,34 @@
+---
+- name: 1. Install Kubernetes Control Plane
+  hosts: control_plane
+  become: true
+  tasks:
+    - name: Install K3s Server
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
+      args:
+        creates: /usr/local/bin/k3s
+
+    - name: Wait for node-token to be generated
+      ansible.builtin.wait_for:
+        path: /var/lib/rancher/k3s/server/node-token
+
+    - name: Read K3s join token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: k3s_token
+
+    - name: Save token and master IP as facts
+      ansible.builtin.set_fact:
+        join_token: "{{ k3s_token['content'] | b64decode | trim }}"
+        master_ip: "{{ ansible_host }}"
+
+- name: 2. Join Worker Nodes to Cluster
+  hosts: workers
+  become: true
+  tasks:
+    - name: Install K3s Agent and join Control Plane
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | K3S_URL=https://{{ hostvars['k8s-master']['master_ip'] }}:6443 K3S_TOKEN={{ hostvars['k8s-master']['join_token'] }} sh -
+      args:
+        creates: /usr/local/bin/k3s-agent

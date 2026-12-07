@@ -12,31 +12,42 @@ pipeline {
             }
         }
 
-        stage('Deploy to AWS EC2') {
+        stage('Deploy to Kubernetes via Ansible') {
             steps {
                 withCredentials([
                     sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
                     string(credentialsId: 'ec2-host', variable: 'EC2_HOST'),
-                    usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS'),
                     usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
                 ]) {
                     sh '''
-                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" "mkdir -p ~/client-notes-api"
-                        scp -i "$SSH_KEY" -o StrictHostKeyChecking=no compose.yaml "$SSH_USER@$EC2_HOST:~/client-notes-api/compose.yaml"
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
-                        echo "$DOCKER_PASS" | ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" \
-                            "docker login -u '$DOCKER_USER' --password-stdin"
+                        # 1. Install Ansible on Ubuntu Controller (client-notes-server)
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'bash -se' <<'EOF'
+                            set -e
+                            if ! command -v ansible-playbook >/dev/null 2>&1; then
+                                sudo apt-get update -y
+                                sudo apt-get install -y ansible
+                            fi
+                            mkdir -p ~/client-notes-api/ansible ~/client-notes-api/kubernetes
+EOF
 
-                        printf "IMAGE_TAG=%s\nDB_USER=%s\nDB_PASSWORD=%s\n" "$IMAGE_TAG" "$DB_USER" "$DB_PASSWORD" | \
-                        ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no "$SSH_USER@$EC2_HOST" '
-                            cd ~/client-notes-api && \
-                            cat > .env && \
-                            chmod 600 .env && \
-                            docker compose pull && \
-                            docker compose up -d --remove-orphans && \
-                            docker logout && \
-                            docker image prune -f
-                        '
+                        # 2. Copy SSH key (securely), Ansible files, and K8s YAML files to Controller
+                        scp $SSH_OPTS "$SSH_KEY" "$SSH_USER@$EC2_HOST:~/.ssh/k8s_cluster_key.pem"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "chmod 600 ~/.ssh/k8s_cluster_key.pem"
+
+                        scp $SSH_OPTS ansible/* "$SSH_USER@$EC2_HOST:~/client-notes-api/ansible/"
+                        scp $SSH_OPTS kubernetes/* "$SSH_USER@$EC2_HOST:~/client-notes-api/kubernetes/"
+
+                        # 3. Run playbooks to bootstrap K8s cluster & deploy app
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "
+                            export ANSIBLE_HOST_KEY_CHECKING=False
+                            cd ~/client-notes-api/ansible
+                            ansible-playbook -i inventory.ini --private-key ~/.ssh/k8s_cluster_key.pem setup-k8s.yml
+                            ansible-playbook -i inventory.ini --private-key ~/.ssh/k8s_cluster_key.pem deploy-app.yml \
+                                --extra-vars 'image_tag=$IMAGE_TAG db_user=$DB_USER db_password=$DB_PASSWORD'
+                            rm -f ~/.ssh/k8s_cluster_key.pem
+                        "
                     '''
                 }
             }
