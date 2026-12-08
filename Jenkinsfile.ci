@@ -6,7 +6,7 @@ pipeline {
     }
 
     stages {
-        stage('Build & Test') {
+        stage('Build, Test & SonarQube Analysis') {
             agent {
                 docker {
                     image 'maven:3.9.9-eclipse-temurin-21'
@@ -14,21 +14,21 @@ pipeline {
                     reuseNode true
                 }
             }
-            stages {
-                stage('Build') {
-                    steps {
-                        sh 'mvn -B -Dmaven.repo.local=.m2/repository package -DskipTests'
-                    }
+            steps {
+                withCredentials([string(credentialsId: 'sonarqube-token', variable: 'SONAR_TOKEN')]) {
+                    sh '''
+                        mvn -B -Dmaven.repo.local=.m2/repository verify -DskipITs=false \
+                          org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+                          -Dsonar.host.url=https://sonarcloud.io \
+                          -Dsonar.organization=begumdev \
+                          -Dsonar.projectKey=BegumDev_client-notes-api \
+                          -Dsonar.token=$SONAR_TOKEN
+                    '''
                 }
-                stage('Test') {
-                    steps {
-                        sh 'mvn -B -Dmaven.repo.local=.m2/repository test'
-                    }
-                    post {
-                        always {
-                            junit '**/target/surefire-reports/*.xml'
-                        }
-                    }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml,**/target/failsafe-reports/*.xml'
                 }
             }
         }
