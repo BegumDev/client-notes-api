@@ -52,7 +52,7 @@ INNER
                 ]) {
                     sh '''
                         SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "curl -sf http://172.31.12.208:30082/q/health/ready"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "curl -sf --retry 10 --retry-delay 2 --retry-connrefused http://172.31.12.208:30082/q/health/ready"
                     '''
                 }
             }
