@@ -31,6 +31,10 @@
           --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
       no_log: true
 
+    - name: Remove legacy default namespace backend service if present
+      ansible.builtin.command:
+        cmd: /usr/local/bin/kubectl delete svc backend-service -n default --ignore-not-found
+
     - name: Apply Kubernetes manifests (API + Postgres) to target namespace
       ansible.builtin.command:
         cmd: /usr/local/bin/kubectl apply -n {{ target_env }} -f /home/ec2-user/kubernetes/
