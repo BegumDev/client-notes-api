@@ -45,15 +45,21 @@ INNER
         }
 
         stage('QA Verification & BDD Gate') {
+            agent {
+                docker {
+                    image 'maven:3.9.9-eclipse-temurin-21'
+                    reuseNode true
+                }
+            }
             steps {
-                withCredentials([
-                    sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
-                    string(credentialsId: 'ec2-host', variable: 'EC2_HOST')
-                ]) {
-                    sh '''
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "curl -sf --retry 10 --retry-delay 2 --retry-connrefused http://172.31.12.208:30082/q/health/ready"
-                    '''
+                sh '''
+                    curl -sf --retry 10 --retry-delay 2 --retry-connrefused http://16.16.107.253:30082/q/health/ready
+                    mvn -B -Dmaven.repo.local=.m2/repository test -Pqa-bdd -Dqa.base.url=http://16.16.107.253:30082
+                '''
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: '**/target/cucumber-reports/*.xml'
                 }
             }
         }
