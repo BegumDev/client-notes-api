@@ -17,32 +17,47 @@
         owner: ec2-user
         group: ec2-user
 
-    - name: Create or update Kubernetes Secret from Jenkins credentials
+    - name: Ensure target namespace exists
       ansible.builtin.shell: |
-        /usr/local/bin/kubectl create secret generic db-secret \
+        /usr/local/bin/kubectl create namespace {{ target_env }} \
+          --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
+
+    - name: Create or update Kubernetes Secret in target namespace
+      ansible.builtin.shell: |
+        /usr/local/bin/kubectl create secret generic db-secret -n {{ target_env }} \
           --from-literal=POSTGRES_DB=clientnotes \
           --from-literal=POSTGRES_USER="{{ db_user }}" \
           --from-literal=POSTGRES_PASSWORD="{{ db_password }}" \
           --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
       no_log: true
 
-    - name: Apply Kubernetes manifests
+    - name: Apply Kubernetes manifests (API + Postgres) to target namespace
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl apply -f /home/ec2-user/kubernetes/
+        cmd: /usr/local/bin/kubectl apply -n {{ target_env }} -f /home/ec2-user/kubernetes/
+
+    - name: Configure NodePort for target environment
+      ansible.builtin.command:
+        cmd: >
+          /usr/local/bin/kubectl patch service backend-service -n {{ target_env }}
+          --type='json' -p='[{"op": "replace", "path": "/spec/ports/0/nodePort", "value": {{ node_port }}}]'
+
+    - name: Scale backend deployment for target environment
+      ansible.builtin.command:
+        cmd: /usr/local/bin/kubectl scale deployment/backend-deployment -n {{ target_env }} --replicas={{ api_replicas }}
 
     - name: Set backend image tag from CI parameter
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl set image deployment/backend-deployment api=begumdev/client-notes-api:{{ image_tag }}
+        cmd: /usr/local/bin/kubectl set image deployment/backend-deployment -n {{ target_env }} api=begumdev/client-notes-api:{{ image_tag }}
 
-    - name: Restart backend deployment to ensure latest image runs
+    - name: Wait for backend rollout to complete
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl rollout restart deployment/backend-deployment
+        cmd: /usr/local/bin/kubectl rollout status deployment/backend-deployment -n {{ target_env }} --timeout=120s
 
-    - name: Check cluster nodes and pods
+    - name: Check cluster pods and services in target namespace
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl get nodes,pods,svc -o wide
+        cmd: /usr/local/bin/kubectl get pods,svc -n {{ target_env }} -o wide
       register: cluster_status
 
-    - name: Print cluster status
+    - name: Print namespace status
       ansible.builtin.debug:
         var: cluster_status.stdout_lines
