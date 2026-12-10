@@ -48,18 +48,22 @@ INNER
             agent {
                 docker {
                     image 'maven:3.9.9-eclipse-temurin-21'
+                    args '-v /var/jenkins_home/.m2:/root/.m2'
                     reuseNode true
                 }
             }
             steps {
-                sh '''
-                    curl -sf --retry 10 --retry-delay 2 --retry-connrefused http://16.16.107.253:30082/q/health/ready
-                    mvn -B -Dmaven.repo.local=.m2/repository test -Pqa-bdd -Dqa.base.url=http://16.16.107.253:30082
-                '''
+                withCredentials([string(credentialsId: 'ec2-host', variable: 'EC2_HOST')]) {
+                    sh '''
+                        QA_URL="http://${EC2_HOST}:30082"
+                        curl -sf --retry 10 --retry-delay 2 --retry-connrefused "${QA_URL}/q/health/ready"
+                        mvn -B test -Pqa-bdd -Dqa.base.url="${QA_URL}"
+                    '''
+                }
             }
             post {
                 always {
-                    junit allowEmptyResults: true, testResults: '**/target/cucumber-reports/*.xml'
+                    junit allowEmptyResults: false, testResults: '**/target/surefire-reports/*.xml, **/target/cucumber-reports/*.xml'
                 }
             }
         }

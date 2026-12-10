@@ -55,3 +55,6 @@ If you want to learn more about building native executables, please consult http
 - JDBC Driver - PostgreSQL ([guide](https://quarkus.io/guides/datasource)): Connect to the PostgreSQL database via JDBC
 - REST Jackson ([guide](https://quarkus.io/guides/rest#json-serialisation)): Jackson serialization support for Quarkus REST. This extension is not compatible with the quarkus-resteasy extension, or any of the extensions that depend on it
 - Micrometer Registry Prometheus ([guide](https://quarkus.io/guides/micrometer)): Enable Prometheus support for Micrometer
+
+## Architecture & Scope
+This service is designed as a single-tenant personal notes microservice (or internal backend service intended to sit behind an API gateway). Multi-user authentication and tenant isolation are intentionally out of scope so the project focuses on automated CI/CD, Ansible + K3s orchestration, and Cucumber BDD acceptance gates.
