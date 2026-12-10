@@ -53,13 +53,10 @@ INNER
                 }
             }
             steps {
-                withCredentials([string(credentialsId: 'ec2-host', variable: 'EC2_HOST')]) {
-                    sh '''
-                        QA_URL="http://${EC2_HOST}:30082"
-                        curl -sf --retry 10 --retry-delay 2 --retry-connrefused "${QA_URL}/q/health/ready"
-                        mvn -B test -Pqa-bdd -Dqa.base.url="${QA_URL}"
-                    '''
-                }
+                sh '''
+                    curl -sf --connect-timeout 5 --max-time 10 --retry 10 --retry-delay 2 --retry-connrefused http://16.16.107.253:30082/q/health/ready
+                    mvn -B test -Pqa-bdd -Dqa.base.url=http://16.16.107.253:30082 -Dquarkus.devservices.enabled=false
+                '''
             }
             post {
                 always {
