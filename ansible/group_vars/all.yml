@@ -1,0 +1,4 @@
+application_image_repository: begumdev/client-notes-api
+database_name: clientnotes
+k3s_version: v1.31.4+k3s1
+postgres_image: docker.io/library/postgres:16-alpine
