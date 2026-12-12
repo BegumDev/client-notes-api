@@ -2,10 +2,11 @@ pipeline {
     agent any
 
     parameters {
-        string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag from CI build')
+        string(name: 'BUILD_ID', defaultValue: '51', description: 'CI build number to promote')
     }
 
     environment {
+        IMAGE_NAME = "begumdev/client-notes-api"
         ANSIBLE_HOST_KEY_CHECKING = 'False'
         WORKER1_IP = '16.16.94.36'
         QA_PORT    = '30082'
@@ -13,13 +14,33 @@ pipeline {
     }
 
     stages {
+        stage('Pull & Tag QA Candidate Image') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh """
+                        echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
+                        docker pull ${IMAGE_NAME}:ci-${params.BUILD_ID}
+                        docker tag ${IMAGE_NAME}:ci-${params.BUILD_ID} ${IMAGE_NAME}:qa-${params.BUILD_ID}
+                        docker push ${IMAGE_NAME}:qa-${params.BUILD_ID}
+                        docker logout
+                    """
+                }
+            }
+        }
+
+        stage('Dev Sign-Off to QA') {
+            steps {
+                input message: "Image ${IMAGE_NAME}:qa-${params.BUILD_ID} pulled and tagged. Dev sign-off to deploy to QA?", ok: "Approve QA Deploy"
+            }
+        }
+
         stage('Deploy to QA') {
             steps {
                 sshagent(credentials: ['ec2-ssh-key']) {
                     withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
                         sh """
                             ansible-playbook -i ansible/inventory.ini ansible/deploy-app.yml \
-                              -e "target_env=qa image_tag=${params.IMAGE_TAG} replicas=1 node_port=${QA_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
+                              -e "target_env=qa image_tag=qa-${params.BUILD_ID} replicas=1 node_port=${QA_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
                         """
                     }
                 }
@@ -50,7 +71,7 @@ pipeline {
                 }
             }
             steps {
-                sh "mvn -B -Dmaven.repo.local=.m2/repository failsafe:integration-test failsafe:verify -DskipITs=false -Dit.test=CucumberAcceptanceIT -Dqa.base.url=http://${WORKER1_IP}:${QA_PORT}"
+                sh "mvn -B -Dmaven.repo.local=.m2/repository test-compile failsafe:integration-test failsafe:verify -DskipITs=false -Dit.test=CucumberAcceptanceIT -Dqa.base.url=http://${WORKER1_IP}:${QA_PORT}"
             }
             post {
                 always {
@@ -59,19 +80,29 @@ pipeline {
             }
         }
 
-        stage('Approve Production Release') {
+        stage('QA Sign-Off to Production') {
             steps {
-                input message: "QA (tag: ${params.IMAGE_TAG}) passed health & BDD checks. Promote to Production?", ok: "Promote to Prod"
+                input message: "QA (qa-${params.BUILD_ID}) passed health & BDD checks. QA sign-off to promote to Production?", ok: "Promote to Prod"
             }
         }
 
-        stage('Deploy to Production') {
+        stage('Tag & Deploy Production Release') {
             steps {
+                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+                    sh """
+                        echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
+                        docker tag ${IMAGE_NAME}:qa-${params.BUILD_ID} ${IMAGE_NAME}:prod-${params.BUILD_ID}
+                        docker tag ${IMAGE_NAME}:qa-${params.BUILD_ID} ${IMAGE_NAME}:latest
+                        docker push ${IMAGE_NAME}:prod-${params.BUILD_ID}
+                        docker push ${IMAGE_NAME}:latest
+                        docker logout
+                    """
+                }
                 sshagent(credentials: ['ec2-ssh-key']) {
                     withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
                         sh """
                             ansible-playbook -i ansible/inventory.ini ansible/deploy-app.yml \
-                              -e "target_env=prod image_tag=${params.IMAGE_TAG} replicas=2 node_port=${PROD_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
+                              -e "target_env=prod image_tag=prod-${params.BUILD_ID} replicas=2 node_port=${PROD_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
                         """
                     }
                 }

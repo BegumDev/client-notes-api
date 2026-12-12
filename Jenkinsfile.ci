@@ -1,6 +1,10 @@
 pipeline {
     agent any
 
+    triggers {
+        githubPush()
+    }
+
     environment {
         IMAGE_NAME = "begumdev/client-notes-api"
     }
@@ -20,7 +24,7 @@ pipeline {
                         sh 'mvn -B -Dmaven.repo.local=.m2/repository package -DskipTests'
                     }
                 }
-                stage('Test') {
+                stage('Test (Unit & Integration)') {
                     steps {
                         sh 'mvn -B -Dmaven.repo.local=.m2/repository test'
                     }
@@ -33,14 +37,13 @@ pipeline {
             }
         }
 
-        stage('Build & Push Docker Image') {
+        stage('Build & Push CI Candidate Image') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
                     sh """
                         echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
-                        docker build -t ${IMAGE_NAME}:${env.BUILD_NUMBER} -t ${IMAGE_NAME}:latest .
-                        docker push ${IMAGE_NAME}:${env.BUILD_NUMBER}
-                        docker push ${IMAGE_NAME}:latest
+                        docker build -t ${IMAGE_NAME}:ci-${env.BUILD_NUMBER} .
+                        docker push ${IMAGE_NAME}:ci-${env.BUILD_NUMBER}
                         docker logout
                     """
                 }
@@ -53,7 +56,7 @@ pipeline {
             build job: 'client-notes-cd',
                   wait: false,
                   parameters: [
-                      string(name: 'IMAGE_TAG', value: "${env.BUILD_NUMBER}")
+                      string(name: 'BUILD_ID', value: "${env.BUILD_NUMBER}")
                   ]
         }
     }
