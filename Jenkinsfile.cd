@@ -42,9 +42,26 @@ pipeline {
             }
         }
 
+        stage('Run QA BDD Acceptance Tests') {
+            agent {
+                docker {
+                    image 'maven:3.9.9-eclipse-temurin-21'
+                    reuseNode true
+                }
+            }
+            steps {
+                sh "mvn -B -Dmaven.repo.local=.m2/repository failsafe:integration-test failsafe:verify -DskipITs=false -Dit.test=CucumberAcceptanceIT -Dqa.base.url=http://${WORKER1_IP}:${QA_PORT}"
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: '**/target/failsafe-reports/*.xml'
+                }
+            }
+        }
+
         stage('Approve Production Release') {
             steps {
-                input message: "QA (tag: ${params.IMAGE_TAG}) is verified and healthy. Promote to Production?", ok: "Promote to Prod"
+                input message: "QA (tag: ${params.IMAGE_TAG}) passed health & BDD checks. Promote to Production?", ok: "Promote to Prod"
             }
         }
 
