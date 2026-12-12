@@ -3,6 +3,19 @@
   hosts: control_plane
   become: true
   tasks:
+    - name: Validate deployment parameters
+      ansible.builtin.assert:
+        that:
+          - target_env in ['qa', 'prod']
+          - image_tag is match('^[A-Za-z0-9_.-]+$')
+          - api_replicas | int == (1 if target_env == 'qa' else 2)
+          - node_port | int == (30082 if target_env == 'qa' else 30080)
+
+    - name: Remove stale kubernetes manifest files on Control Plane
+      ansible.builtin.file:
+        path: /home/ec2-user/kubernetes
+        state: absent
+
     - name: Create kubernetes manifest directory on Control Plane
       ansible.builtin.file:
         path: /home/ec2-user/kubernetes
@@ -10,52 +23,113 @@
         owner: ec2-user
         group: ec2-user
 
-    - name: Copy Kubernetes YAML files to Control Plane
+    - name: Copy database manifest to Control Plane
       ansible.builtin.copy:
-        src: ../kubernetes/
-        dest: /home/ec2-user/kubernetes/
+        src: ../kubernetes/db.yaml
+        dest: /home/ec2-user/kubernetes/db.yaml
         owner: ec2-user
         group: ec2-user
 
+    - name: Render API manifest for the selected environment
+      ansible.builtin.template:
+        src: ../kubernetes/backend.yaml.j2
+        dest: /home/ec2-user/kubernetes/backend.yaml
+        owner: ec2-user
+        group: ec2-user
+        mode: "0644"
+
     - name: Ensure target namespace exists
       ansible.builtin.shell: |
-        /usr/local/bin/kubectl create namespace {{ target_env }} \
+        /usr/local/bin/kubectl create namespace {{ target_env | quote }} \
           --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
+      args:
+        executable: /bin/bash
 
-    - name: Create or update Kubernetes Secret in target namespace
-      ansible.builtin.shell: |
-        /usr/local/bin/kubectl create secret generic db-secret -n {{ target_env }} \
-          --from-literal=POSTGRES_DB=clientnotes \
-          --from-literal=POSTGRES_USER="{{ db_user }}" \
-          --from-literal=POSTGRES_PASSWORD="{{ db_password }}" \
-          --dry-run=client -o yaml | /usr/local/bin/kubectl apply -f -
+    - name: Generate Kubernetes Secret manifest
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/kubectl
+          - create
+          - secret
+          - generic
+          - db-secret
+          - -n
+          - "{{ target_env }}"
+          - --from-literal=POSTGRES_DB=clientnotes
+          - "--from-literal=POSTGRES_USER={{ db_user }}"
+          - "--from-literal=POSTGRES_PASSWORD={{ db_password }}"
+          - --dry-run=client
+          - -o
+          - yaml
+      register: db_secret_manifest
+      changed_when: false
       no_log: true
 
-    - name: Remove legacy default namespace backend service if present
+    - name: Apply Kubernetes Secret in target namespace
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl delete svc backend-service -n default --ignore-not-found
+        argv:
+          - /usr/local/bin/kubectl
+          - apply
+          - -f
+          - -
+        stdin: "{{ db_secret_manifest.stdout }}"
+      no_log: true
 
-    - name: Apply Kubernetes manifests (API + Postgres) to target namespace
+    - name: Find the worker node that owns the local-path Postgres volume
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl apply -n {{ target_env }} -f /home/ec2-user/kubernetes/
+        argv:
+          - /usr/local/bin/kubectl
+          - get
+          - nodes
+          - -o
+          - json
+      register: k3s_nodes
+      changed_when: false
 
-    - name: Configure NodePort for target environment
-      ansible.builtin.command:
-        cmd: >
-          /usr/local/bin/kubectl patch service backend-service -n {{ target_env }}
-          --type='json' -p='[{"op": "replace", "path": "/spec/ports/0/nodePort", "value": {{ node_port }}}]'
+    - name: Identify k8s-worker1 by its private IP
+      ansible.builtin.set_fact:
+        postgres_node_name: "{{ item.metadata.name }}"
+      loop: "{{ (k3s_nodes.stdout | from_json).items }}"
+      when: >-
+        hostvars['k8s-worker1']['ansible_host'] in
+        (item.status.addresses | map(attribute='address') | list)
 
-    - name: Scale backend deployment for target environment
-      ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl scale deployment/backend-deployment -n {{ target_env }} --replicas={{ api_replicas }}
+    - name: Require k8s-worker1 to be registered in the cluster
+      ansible.builtin.assert:
+        that:
+          - postgres_node_name is defined
+        fail_msg: "The k8s-worker1 private IP is not registered as a Kubernetes node."
 
-    - name: Set backend image tag from CI parameter
+    - name: Pin local-path storage to k8s-worker1
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl set image deployment/backend-deployment -n {{ target_env }} api=begumdev/client-notes-api:{{ image_tag }}
+        argv:
+          - /usr/local/bin/kubectl
+          - label
+          - node
+          - "{{ postgres_node_name }}"
+          - client-notes-storage=postgres
+          - --overwrite
+
+    - name: Apply API and database manifests in target namespace
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/kubectl
+          - apply
+          - -n
+          - "{{ target_env }}"
+          - -f
+          - /home/ec2-user/kubernetes/
 
     - name: Wait for backend rollout to complete
       ansible.builtin.command:
-        cmd: /usr/local/bin/kubectl rollout status deployment/backend-deployment -n {{ target_env }} --timeout=120s
+        argv:
+          - /usr/local/bin/kubectl
+          - rollout
+          - status
+          - deployment/backend-deployment
+          - -n
+          - "{{ target_env }}"
+          - --timeout=180s
 
     - name: Check cluster pods and services in target namespace
       ansible.builtin.command:

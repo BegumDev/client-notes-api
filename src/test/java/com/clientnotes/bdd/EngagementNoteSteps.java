@@ -20,7 +20,7 @@ public class EngagementNoteSteps {
     private Integer createdNoteId;
 
     private String baseUrl() {
-        return System.getProperty("qa.base.url", System.getenv().getOrDefault("QA_BASE_URL", "http://16.16.107.253:30082"));
+        return System.getProperty("qa.base.url", System.getenv().getOrDefault("QA_BASE_URL", "http://localhost:8085"));
     }
 
     @Given("the Client Notes API is healthy in the target environment")

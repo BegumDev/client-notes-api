@@ -3,7 +3,12 @@ kind: Deployment
 metadata:
   name: backend-deployment
 spec:
-  replicas: 2
+  replicas: {{ api_replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: client-notes-api
@@ -12,21 +17,30 @@ spec:
       labels:
         app: client-notes-api
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: client-notes-api
       containers:
         - name: api
-          image: begumdev/client-notes-api:latest
+          image: begumdev/client-notes-api:{{ image_tag }}
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
           env:
-            - name: DB_URL
+            - name: QUARKUS_DATASOURCE_JDBC_URL
               value: "jdbc:postgresql://db:5432/clientnotes"
-            - name: DB_USER
+            - name: QUARKUS_DATASOURCE_USERNAME
               valueFrom:
                 secretKeyRef:
                   name: db-secret
                   key: POSTGRES_USER
-            - name: DB_PASSWORD
+            - name: QUARKUS_DATASOURCE_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: db-secret
@@ -38,6 +52,12 @@ spec:
             limits:
               cpu: "500m"
               memory: "512Mi"
+          startupProbe:
+            httpGet:
+              path: /q/health/live
+              port: 8080
+            periodSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /q/health/ready
@@ -62,3 +82,4 @@ spec:
   ports:
     - port: 80
       targetPort: 8080
+      nodePort: {{ node_port }}

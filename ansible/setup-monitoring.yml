@@ -1,0 +1,181 @@
+---
+- name: Install and configure Prometheus and Grafana on the Ansible controller
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    monitoring_directory: /opt/client-notes-monitoring
+    prometheus_image: prom/prometheus:v3.2.1
+    grafana_image: grafana/grafana:11.5.2
+  tasks:
+    - name: Validate monitoring endpoints and Grafana credentials
+      ansible.builtin.assert:
+        that:
+          - qa_api_url is match('^http://[A-Za-z0-9.-]+:[0-9]{1,5}$')
+          - prod_api_url is match('^http://[A-Za-z0-9.-]+:[0-9]{1,5}$')
+          - grafana_admin_password | length >= 16
+        fail_msg: "Provide valid HTTP API base URLs and a Grafana password of at least 16 characters."
+      no_log: true
+
+    - name: Install Docker
+      ansible.builtin.apt:
+        name: docker.io
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ensure Docker is enabled and running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create monitoring configuration directory
+      ansible.builtin.file:
+        path: "{{ monitoring_directory }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Configure Prometheus scrape targets
+      ansible.builtin.template:
+        src: templates/prometheus.yml.j2
+        dest: "{{ monitoring_directory }}/prometheus.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart Prometheus
+
+    - name: Inspect Prometheus image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - "{{ prometheus_image }}"
+      register: prometheus_image_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Pull Prometheus image when missing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - pull
+          - "{{ prometheus_image }}"
+      when: prometheus_image_inspect.rc != 0
+
+    - name: Inspect Prometheus container
+      ansible.builtin.command:
+        argv:
+          - docker
+          - container
+          - inspect
+          - --format
+          - "{{ '{{.State.Running}}' }}"
+          - prometheus
+      register: prometheus_container_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Start Prometheus container when it already exists
+      ansible.builtin.command:
+        argv:
+          - docker
+          - start
+          - prometheus
+      when:
+        - prometheus_container_inspect.rc == 0
+        - prometheus_container_inspect.stdout != "true"
+
+    - name: Run Prometheus container when missing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --detach
+          - --name
+          - prometheus
+          - --restart
+          - unless-stopped
+          - --publish
+          - 9090:9090
+          - --volume
+          - prometheus-data:/prometheus
+          - --volume
+          - "{{ monitoring_directory }}/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+          - "{{ prometheus_image }}"
+          - --config.file=/etc/prometheus/prometheus.yml
+          - --storage.tsdb.path=/prometheus
+      when: prometheus_container_inspect.rc != 0
+
+    - name: Inspect Grafana image
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - inspect
+          - "{{ grafana_image }}"
+      register: grafana_image_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Pull Grafana image when missing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - pull
+          - "{{ grafana_image }}"
+      when: grafana_image_inspect.rc != 0
+
+    - name: Inspect Grafana container
+      ansible.builtin.command:
+        argv:
+          - docker
+          - container
+          - inspect
+          - --format
+          - "{{ '{{.State.Running}}' }}"
+          - grafana
+      register: grafana_container_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Start Grafana container when it already exists
+      ansible.builtin.command:
+        argv:
+          - docker
+          - start
+          - grafana
+      when:
+        - grafana_container_inspect.rc == 0
+        - grafana_container_inspect.stdout != "true"
+
+    - name: Run Grafana container when missing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - run
+          - --detach
+          - --name
+          - grafana
+          - --restart
+          - unless-stopped
+          - --publish
+          - 3000:3000
+          - --volume
+          - grafana-data:/var/lib/grafana
+          - --env
+          - "GF_SECURITY_ADMIN_PASSWORD={{ grafana_admin_password }}"
+          - "{{ grafana_image }}"
+      when: grafana_container_inspect.rc != 0
+      no_log: true
+
+  handlers:
+    - name: Restart Prometheus
+      ansible.builtin.command:
+        argv:
+          - docker
+          - restart
+          - prometheus

@@ -12,9 +12,39 @@ import static org.hamcrest.Matchers.*;
 
 @QuarkusTest
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
-class EngagementNoteResourceTest {
+class EngagementNoteResourceIT {
 
     private static Long createdBlockerId;
+
+    @Test
+    void observabilityAndApiDocumentationEndpointsAreAvailable() {
+        given()
+        .when()
+            .get("/q/health/ready")
+        .then()
+            .statusCode(200)
+            .body("status", equalTo("UP"));
+
+        given()
+        .when()
+            .get("/q/health/live")
+        .then()
+            .statusCode(200)
+            .body("status", equalTo("UP"));
+
+        given()
+        .when()
+            .get("/q/swagger-ui")
+        .then()
+            .statusCode(200);
+
+        given()
+        .when()
+            .get("/q/metrics")
+        .then()
+            .statusCode(200)
+            .body(containsString("jvm_memory_used_bytes"));
+    }
 
     @Test
     @Order(1)

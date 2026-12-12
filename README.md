@@ -58,3 +58,36 @@ If you want to learn more about building native executables, please consult http
 
 ## Architecture & Scope
 This service is designed as a single-tenant personal notes microservice (or internal backend service intended to sit behind an API gateway). Multi-user authentication and tenant isolation are intentionally out of scope so the project focuses on automated CI/CD, Ansible + K3s orchestration, and Cucumber BDD acceptance gates.
+
+## Local Development
+
+Docker Compose runs PostgreSQL 16 and the API on `http://localhost:8085`. Set the database credentials in an ignored `.env` file before starting the stack:
+
+```dotenv
+DB_NAME=clientnotes
+DB_USER=notesuser
+DB_PASSWORD=replace-with-a-local-password
+```
+
+Compose defaults to the `prod` profile; set `QUARKUS_PROFILE=dev` in `.env` when you need the Quarkus development UI.
+
+Start and stop the stack with:
+
+```shell
+docker compose up -d
+docker compose down
+```
+
+The API uses Quarkus Dev Services (Testcontainers with PostgreSQL 16) when run or tested outside the `prod` profile. Compose and Kubernetes provide the canonical `QUARKUS_DATASOURCE_JDBC_URL`, `QUARKUS_DATASOURCE_USERNAME`, and `QUARKUS_DATASOURCE_PASSWORD` environment variables.
+
+## CI/CD and Monitoring
+
+`Jenkinsfile.ci` runs `mvn verify` (unit tests, PostgreSQL-backed Quarkus tests, Flyway migrations, and JaCoCo) followed by SonarCloud analysis and a blocking quality-gate check before publishing the numbered and `latest` Docker tags. Configure the GitHub push webhook trigger and the Jenkins credentials `sonarqube-token` and `dockerhub-creds`.
+
+`Jenkinsfile.cd` deploys through the Ansible controller (`ec2-host`) to the private K3s inventory. Its `QA_API_URL` and `PROD_API_URL` parameters are the public NodePort addresses. Configure `ec2-ssh-key`, `db-creds`, and `grafana-admin-password` in Jenkins; use a Grafana password of at least 16 characters. Remote deployment keys and temporary variables are removed in `post { always { ... } }` cleanup.
+
+The monitoring playbook runs on the Ansible controller, where Prometheus and Grafana are kept separate from the K3s control plane. It scrapes `/q/metrics` on both NodePorts. Allow inbound TCP ports 9090 and 3000 only from trusted assessment/administrator addresses in the controller's security group; the controller also needs outbound access to both API NodePorts.
+
+Restrict the Kubernetes NodePort ingress rules to the Jenkins host and monitoring controller wherever possible. The public QA endpoint must also be reachable from the Jenkins host for the verification/BDD gate.
+
+PostgreSQL uses node-local `local-path` storage pinned to `k8s-worker1`. If an existing PVC is already bound to another node, migrate its data before applying the new pin.

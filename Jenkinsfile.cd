@@ -3,6 +3,8 @@ pipeline {
 
     parameters {
         string(name: 'IMAGE_TAG', defaultValue: 'latest', description: 'Docker image tag from CI build')
+        string(name: 'QA_API_URL', defaultValue: 'http://16.16.107.253:30082', description: 'Public QA API base URL (no trailing slash)')
+        string(name: 'PROD_API_URL', defaultValue: 'http://13.50.247.184:30080', description: 'Public production API base URL (no trailing slash)')
     }
 
     stages {
@@ -20,26 +22,39 @@ pipeline {
                     usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
                 ]) {
                     sh '''
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'bash -se' <<'INNER'
-                            set -e
-                            if ! command -v ansible-playbook >/dev/null 2>&1; then
-                                sudo apt-get update -y && sudo apt-get install -y ansible
-                            fi
-                            mkdir -p ~/client-notes-api/ansible ~/client-notes-api/kubernetes
-INNER
+                        set -eu
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new"
+                        VARS_FILE=$(mktemp)
+                        cleanup_remote() {
+                            rm -f "$VARS_FILE"
+                            ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'rm -f "$HOME/.ssh/k8s_cluster_key.pem" "$HOME/.ssh/deploy-vars.json"'
+                        }
+                        trap cleanup_remote EXIT
+
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'mkdir -p "$HOME/.ssh" "$HOME/client-notes-api"'
                         scp $SSH_OPTS "$SSH_KEY" "$SSH_USER@$EC2_HOST:~/.ssh/k8s_cluster_key.pem"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "chmod 600 ~/.ssh/k8s_cluster_key.pem"
-                        scp $SSH_OPTS ansible/* "$SSH_USER@$EC2_HOST:~/client-notes-api/ansible/"
-                        scp $SSH_OPTS kubernetes/* "$SSH_USER@$EC2_HOST:~/client-notes-api/kubernetes/"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "
-                            export ANSIBLE_HOST_KEY_CHECKING=False
-                            cd ~/client-notes-api/ansible
-                            ansible-playbook -i inventory.ini --private-key ~/.ssh/k8s_cluster_key.pem setup-k8s.yml
-                            ansible-playbook -i inventory.ini --private-key ~/.ssh/k8s_cluster_key.pem deploy-app.yml \
-                                --extra-vars 'image_tag=$IMAGE_TAG db_user=$DB_USER db_password=$DB_PASSWORD target_env=qa api_replicas=1 node_port=30082'
-                        "
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'chmod 600 "$HOME/.ssh/k8s_cluster_key.pem"'
+                        scp $SSH_OPTS ansible kubernetes "$SSH_USER@$EC2_HOST:~/client-notes-api/"
+
+                        TARGET_ENV=qa API_REPLICAS=1 NODE_PORT=30082 python3 -c 'import json, os, sys; json.dump({"image_tag": os.environ["IMAGE_TAG"], "db_user": os.environ["DB_USER"], "db_password": os.environ["DB_PASSWORD"], "target_env": os.environ["TARGET_ENV"], "api_replicas": int(os.environ["API_REPLICAS"]), "node_port": int(os.environ["NODE_PORT"])}, open(sys.argv[1], "w", encoding="utf-8"))' "$VARS_FILE"
+                        chmod 600 "$VARS_FILE"
+                        scp $SSH_OPTS "$VARS_FILE" "$SSH_USER@$EC2_HOST:~/.ssh/deploy-vars.json"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'chmod 600 "$HOME/.ssh/deploy-vars.json"'
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'set -eu; export ANSIBLE_HOST_KEY_CHECKING=False; cd "$HOME/client-notes-api/ansible"; ansible-playbook -i inventory.ini --private-key "$HOME/.ssh/k8s_cluster_key.pem" setup-k8s.yml; ansible-playbook -i inventory.ini --private-key "$HOME/.ssh/k8s_cluster_key.pem" deploy-app.yml --extra-vars "@$HOME/.ssh/deploy-vars.json"'
                     '''
+                }
+            }
+            post {
+                always {
+                    withCredentials([
+                        sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                        string(credentialsId: 'ec2-host', variable: 'EC2_HOST')
+                    ]) {
+                        sh '''
+                            ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$SSH_USER@$EC2_HOST" \
+                                'rm -f "$HOME/.ssh/k8s_cluster_key.pem" "$HOME/.ssh/deploy-vars.json"'
+                        '''
+                    }
                 }
             }
         }
@@ -54,13 +69,14 @@ INNER
             }
             steps {
                 sh '''
-                    curl -sf --connect-timeout 5 --max-time 10 --retry 10 --retry-delay 2 --retry-connrefused http://16.16.107.253:30082/q/health/ready
-                    mvn -B test -Pqa-bdd -Dqa.base.url=http://16.16.107.253:30082 -Dquarkus.devservices.enabled=false
+                    set -eu
+                    curl -sf --connect-timeout 5 --max-time 10 --retry 10 --retry-delay 2 --retry-connrefused "$QA_API_URL/q/health/ready"
+                    mvn -B test -Pqa-bdd -Dqa.base.url="$QA_API_URL" -Dquarkus.devservices.enabled=false
                 '''
             }
             post {
                 always {
-                    junit allowEmptyResults: false, testResults: '**/target/surefire-reports/*.xml, **/target/cucumber-reports/*.xml'
+                    junit testResults: '**/target/surefire-reports/*.xml,**/target/cucumber-reports/*.xml'
                 }
             }
         }
@@ -79,15 +95,82 @@ INNER
                     usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
                 ]) {
                     sh '''
-                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" "
-                            export ANSIBLE_HOST_KEY_CHECKING=False
-                            cd ~/client-notes-api/ansible
-                            ansible-playbook -i inventory.ini --private-key ~/.ssh/k8s_cluster_key.pem deploy-app.yml \
-                                --extra-vars 'image_tag=$IMAGE_TAG db_user=$DB_USER db_password=$DB_PASSWORD target_env=prod api_replicas=2 node_port=30080'
-                            rm -f ~/.ssh/k8s_cluster_key.pem
-                        "
+                        set -eu
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new"
+                        VARS_FILE=$(mktemp)
+                        cleanup_remote() {
+                            rm -f "$VARS_FILE"
+                            ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'rm -f "$HOME/.ssh/k8s_cluster_key.pem" "$HOME/.ssh/deploy-vars.json"'
+                        }
+                        trap cleanup_remote EXIT
+
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'mkdir -p "$HOME/.ssh" "$HOME/client-notes-api"'
+                        scp $SSH_OPTS "$SSH_KEY" "$SSH_USER@$EC2_HOST:~/.ssh/k8s_cluster_key.pem"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'chmod 600 "$HOME/.ssh/k8s_cluster_key.pem"'
+                        scp $SSH_OPTS ansible kubernetes "$SSH_USER@$EC2_HOST:~/client-notes-api/"
+
+                        TARGET_ENV=prod API_REPLICAS=2 NODE_PORT=30080 python3 -c 'import json, os, sys; json.dump({"image_tag": os.environ["IMAGE_TAG"], "db_user": os.environ["DB_USER"], "db_password": os.environ["DB_PASSWORD"], "target_env": os.environ["TARGET_ENV"], "api_replicas": int(os.environ["API_REPLICAS"]), "node_port": int(os.environ["NODE_PORT"])}, open(sys.argv[1], "w", encoding="utf-8"))' "$VARS_FILE"
+                        chmod 600 "$VARS_FILE"
+                        scp $SSH_OPTS "$VARS_FILE" "$SSH_USER@$EC2_HOST:~/.ssh/deploy-vars.json"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'chmod 600 "$HOME/.ssh/deploy-vars.json"'
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'set -eu; export ANSIBLE_HOST_KEY_CHECKING=False; cd "$HOME/client-notes-api/ansible"; ansible-playbook -i inventory.ini --private-key "$HOME/.ssh/k8s_cluster_key.pem" deploy-app.yml --extra-vars "@$HOME/.ssh/deploy-vars.json"'
                     '''
+                }
+            }
+            post {
+                always {
+                    withCredentials([
+                        sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                        string(credentialsId: 'ec2-host', variable: 'EC2_HOST')
+                    ]) {
+                        sh '''
+                            ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$SSH_USER@$EC2_HOST" \
+                                'rm -f "$HOME/.ssh/k8s_cluster_key.pem" "$HOME/.ssh/deploy-vars.json"'
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Configure Prometheus and Grafana') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                    string(credentialsId: 'ec2-host', variable: 'EC2_HOST'),
+                    string(credentialsId: 'grafana-admin-password', variable: 'GRAFANA_ADMIN_PASSWORD')
+                ]) {
+                    sh '''
+                        set -eu
+                        SSH_OPTS="-i $SSH_KEY -o StrictHostKeyChecking=accept-new"
+                        VARS_FILE=$(mktemp)
+                        cleanup_remote() {
+                            rm -f "$VARS_FILE"
+                            ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'rm -f "$HOME/.ssh/monitoring-vars.json"'
+                        }
+                        trap cleanup_remote EXIT
+
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'mkdir -p "$HOME/.ssh" "$HOME/client-notes-api"'
+                        scp $SSH_OPTS ansible "$SSH_USER@$EC2_HOST:~/client-notes-api/"
+
+                        python3 -c 'import json, os, sys; json.dump({"qa_api_url": os.environ["QA_API_URL"], "prod_api_url": os.environ["PROD_API_URL"], "grafana_admin_password": os.environ["GRAFANA_ADMIN_PASSWORD"]}, open(sys.argv[1], "w", encoding="utf-8"))' "$VARS_FILE"
+                        chmod 600 "$VARS_FILE"
+                        scp $SSH_OPTS "$VARS_FILE" "$SSH_USER@$EC2_HOST:~/.ssh/monitoring-vars.json"
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'chmod 600 "$HOME/.ssh/monitoring-vars.json"'
+                        ssh $SSH_OPTS "$SSH_USER@$EC2_HOST" 'set -eu; cd "$HOME/client-notes-api/ansible"; ansible-playbook -i localhost, setup-monitoring.yml --extra-vars "@$HOME/.ssh/monitoring-vars.json"'
+                    '''
+                }
+            }
+            post {
+                always {
+                    withCredentials([
+                        sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER'),
+                        string(credentialsId: 'ec2-host', variable: 'EC2_HOST')
+                    ]) {
+                        sh '''
+                            ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new "$SSH_USER@$EC2_HOST" \
+                                'rm -f "$HOME/.ssh/k8s_cluster_key.pem" "$HOME/.ssh/deploy-vars.json" "$HOME/.ssh/monitoring-vars.json"'
+                        '''
+                    }
                 }
             }
         }

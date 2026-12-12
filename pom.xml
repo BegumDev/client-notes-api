@@ -58,7 +58,7 @@
     </dependency>
     <dependency>
       <groupId>io.quarkus</groupId>
-      <artifactId>quarkus-junit5</artifactId>
+      <artifactId>quarkus-junit</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -115,6 +115,7 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>${surefire-plugin.version}</version>
         <configuration>
+          <failIfNoTests>true</failIfNoTests>
           <excludes>
             <exclude>**/RunCucumberTest.java</exclude>
           </excludes>
@@ -136,6 +137,7 @@
           </execution>
         </executions>
         <configuration>
+          <failIfNoTests>true</failIfNoTests>
           <systemPropertyVariables>
             <native.image.path>${project.build.directory}/${project.build.finalName}-runner</native.image.path>
             <java.util.logging.manager>org.jboss.logmanager.LogManager</java.util.logging.manager>

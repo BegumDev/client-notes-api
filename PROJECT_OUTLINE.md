@@ -4,12 +4,13 @@
 `client-notes-api` is a lightweight RESTful microservice designed for client-facing developers (Forward Deployed Engineers / Solutions Engineers) to record, query, update, and clean up engagement context notes per client. It provides an immediate, structured view of where work was last left off, active blockers, workarounds, and engagement status across handoffs.
 
 ## Technology Stack
-- **Language & Runtime:** Java 17
-- **Framework:** Quarkus 3.8.3 (RESTEasy Reactive, Hibernate ORM with Panache)
+- **Language & Runtime:** Java 21
+- **Framework:** Quarkus 3.40.1.2 (Quarkus REST, Jackson, SmallRye OpenAPI)
 - **Database & Migrations:** PostgreSQL 16 + Flyway SQL Migrations
-- **Testing:** JUnit 5, REST Assured, Testcontainers (PostgreSQL)
-- **Observability:** SmallRye Health (`/q/health`), Micrometer Prometheus (`/q/metrics`)
-- **CI/CD & Containerisation:** Maven Wrapper (`./mvnw`), Docker, Docker Compose, Jenkins Declarative Pipeline
+- **Testing:** JUnit 5, REST Assured, Quarkus Dev Services/Testcontainers (PostgreSQL), Cucumber BDD
+- **Observability:** SmallRye Health (`/q/health/live`, `/q/health/ready`), Micrometer Prometheus (`/q/metrics`)
+- **CI/CD & Containerisation:** Maven Wrapper (`./mvnw`), Docker, Docker Compose, Jenkins Declarative Pipelines, Ansible, K3s
+- **Monitoring:** Prometheus and Grafana containers on the Ansible controller; Prometheus scrapes QA and production NodePorts.
 
 ---
 
