@@ -1,0 +1,62 @@
+pipeline {
+    agent any
+
+    options {
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timestamps()
+    }
+
+    parameters {
+        booleanParam(name: 'SETUP_K3S', defaultValue: false, description: 'Install K3s on the control plane and workers if absent')
+        booleanParam(name: 'SETUP_MONITORING', defaultValue: false, description: 'Configure monitoring on server 1')
+        string(name: 'QA_METRICS_URL', defaultValue: 'http://172.31.12.208:30082', description: 'QA URL reachable from server 1')
+        string(name: 'PROD_METRICS_URL', defaultValue: 'http://172.31.12.161:30080', description: 'Production URL reachable from server 1')
+    }
+
+    stages {
+        stage('Validate selection') {
+            steps {
+                script {
+                    if (!params.SETUP_K3S && !params.SETUP_MONITORING) {
+                        error('Select at least one infrastructure task.')
+                    }
+                }
+            }
+        }
+
+        stage('Set up K3s') {
+            when { expression { params.SETUP_K3S } }
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY')
+                ]) {
+                    sh '''
+                        set -eu
+                        export ANSIBLE_CONFIG="$WORKSPACE/ansible/ansible.cfg"
+                        ansible-playbook -i ansible/inventory.ini --private-key "$SSH_KEY" ansible/setup-k8s.yml
+                    '''
+                }
+            }
+        }
+
+        stage('Set up monitoring') {
+            when { expression { params.SETUP_MONITORING } }
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY'),
+                    string(credentialsId: 'grafana-admin-password', variable: 'GRAFANA_ADMIN_PASSWORD')
+                ]) {
+                    sh '''
+                        set -eu
+                        VARS_FILE=$(mktemp)
+                        trap 'rm -f "$VARS_FILE"' EXIT
+                        python3 -c 'import json,os,sys; json.dump({"qa_api_url":os.environ["QA_METRICS_URL"],"prod_api_url":os.environ["PROD_METRICS_URL"],"grafana_admin_password":os.environ["GRAFANA_ADMIN_PASSWORD"]},open(sys.argv[1],"w",encoding="utf-8"))' "$VARS_FILE"
+                        export ANSIBLE_CONFIG="$WORKSPACE/ansible/ansible.cfg"
+                        ansible-playbook -i ansible/inventory.ini --private-key "$SSH_KEY" --extra-vars "@$VARS_FILE" ansible/setup-monitoring.yml
+                    '''
+                }
+            }
+        }
+    }
+}
