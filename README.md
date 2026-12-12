@@ -88,3 +88,14 @@ In K3s, `NodePort` services expose the assigned port across **all cluster nodes*
 | **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | `NodePort :30080` | **Prometheus Metrics** | `http://16.16.94.36:30080/q/metrics` | `http://16.170.15.25:30080/q/metrics` | Scraped internally |
 | **Prometheus** | `prom/prometheus:latest` | `TCP :9090` | **Metrics UI & Targets** | N/A | N/A | `http://13.53.50.198:9090` |
 | **Grafana** | `grafana/grafana:latest` | `TCP :3000` | **Dashboards UI** | N/A | N/A | `http://13.53.50.198:3000` |
+
+---
+
+## 6. Architectural Decision: Stateless Backend Image vs. Decoupled Database
+
+- **Stateless Application Image (`begumdev/client-notes-api`):** The application `Dockerfile` packages *only* the compiled Quarkus API—never PostgreSQL. Baking a database into an application container breaks horizontal scaling (multiple API replicas would have split, out-of-sync databases) and causes data loss every time containers are replaced during rolling updates.
+- **Externalized Configuration (`DB_URL`):** Following Twelve-Factor App principles, the API connects to PostgreSQL dynamically via injected `DB_URL`, `DB_USER`, and `DB_PASSWORD` secrets (`%prod.quarkus.datasource.jdbc.url`).
+- **Environment Parity & Cloud Portability:**
+  - **Local Dev:** `compose.yaml` pairs the API image with a local `postgres:16-alpine` container.
+  - **K3s (QA & Prod):** `k8s/db.yaml` deploys an isolated PostgreSQL pod backed by a Kubernetes `PersistentVolumeClaim` (`local-path`) per namespace (`qa` and `prod`), avoiding managed database costs while preserving full deployment parity.
+  - **Enterprise Cloud Migration (AWS RDS):** Because database connectivity is decoupled via `DB_URL`, migrating to a managed service like **AWS RDS for PostgreSQL** requires only updating the Kubernetes secret—with zero application code changes or image rebuilds.

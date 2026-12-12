@@ -6,36 +6,74 @@ pipeline {
     }
 
     environment {
-        IMAGE_NAME = "begumdev/client-notes-api"
+        ANSIBLE_HOST_KEY_CHECKING = 'False'
+        WORKER1_IP = '16.16.94.36'
+        QA_PORT    = '30082'
+        PROD_PORT  = '30080'
     }
 
     stages {
-        stage('Checkout') {
+        stage('Deploy to QA') {
             steps {
-                checkout scm
-            }
-        }
-
-        stage('Pull Image from Docker Hub') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh """
-                        echo "\$DOCKER_PASS" | docker login -u "\$DOCKER_USER" --password-stdin
-                        docker pull ${IMAGE_NAME}:${params.IMAGE_TAG}
-                        docker logout
-                    """
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
+                        sh """
+                            ansible-playbook -i ansible/inventory.ini ansible/deploy-app.yml \
+                              -e "target_env=qa image_tag=${params.IMAGE_TAG} replicas=1 node_port=${QA_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
+                        """
+                    }
                 }
             }
         }
 
-        stage('Deploy') {
+        stage('Verify QA Health') {
             steps {
-                withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
-                    sh """
-                        IMAGE_TAG=${params.IMAGE_TAG} docker compose up -d --remove-orphans
-                        docker image prune -f
-                    """
+                sh """
+                    for i in \$(seq 1 20); do
+                        if curl -sf http://${WORKER1_IP}:${QA_PORT}/q/health/ready; then
+                            echo "QA is healthy!"
+                            exit 0
+                        fi
+                        echo "Waiting for QA readiness..."
+                        sleep 5
+                    done
+                    exit 1
+                """
+            }
+        }
+
+        stage('Approve Production Release') {
+            steps {
+                input message: "QA (tag: ${params.IMAGE_TAG}) is verified and healthy. Promote to Production?", ok: "Promote to Prod"
+            }
+        }
+
+        stage('Deploy to Production') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    withCredentials([usernamePassword(credentialsId: 'db-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')]) {
+                        sh """
+                            ansible-playbook -i ansible/inventory.ini ansible/deploy-app.yml \
+                              -e "target_env=prod image_tag=${params.IMAGE_TAG} replicas=2 node_port=${PROD_PORT} db_user=\$DB_USER db_password=\$DB_PASSWORD"
+                        """
+                    }
                 }
+            }
+        }
+
+        stage('Verify Production Health') {
+            steps {
+                sh """
+                    for i in \$(seq 1 20); do
+                        if curl -sf http://${WORKER1_IP}:${PROD_PORT}/q/health/ready; then
+                            echo "Production is healthy!"
+                            exit 0
+                        fi
+                        echo "Waiting for Production readiness..."
+                        sleep 5
+                    done
+                    exit 1
+                """
             }
         }
     }

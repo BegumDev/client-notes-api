@@ -1,0 +1,67 @@
+---
+- name: Deploy client-notes-api and PostgreSQL to K3s namespace
+  hosts: k8s_master
+  become: true
+  vars:
+    deploy_dir: "/tmp/k8s-deploy-{{ target_env }}"
+  tasks:
+    - name: Ensure target namespace exists
+      ansible.builtin.shell: |
+        kubectl create namespace {{ target_env }} --dry-run=client -o yaml | kubectl apply -f -
+
+    - name: Create or update database secret
+      ansible.builtin.shell: |
+        kubectl create secret generic db-secret \
+          --namespace={{ target_env }} \
+          --from-literal=DB_USER="{{ db_user }}" \
+          --from-literal=DB_PASSWORD="{{ db_password }}" \
+          --dry-run=client -o yaml | kubectl apply -f -
+      no_log: true
+
+    - name: Create remote deployment manifest directory
+      ansible.builtin.file:
+        path: "{{ deploy_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Copy database manifest to master
+      ansible.builtin.copy:
+        src: ../k8s/db.yaml
+        dest: "{{ deploy_dir }}/db.yaml"
+        mode: "0644"
+
+    - name: Copy backend manifest to master
+      ansible.builtin.copy:
+        src: ../k8s/backend.yaml
+        dest: "{{ deploy_dir }}/backend.yaml"
+        mode: "0644"
+
+    - name: Substitute image tag, replicas, and NodePort in backend manifest
+      ansible.builtin.replace:
+        path: "{{ deploy_dir }}/backend.yaml"
+        regexp: "{{ item.regexp }}"
+        replace: "{{ item.replace }}"
+      loop:
+        - { regexp: '__IMAGE_TAG__', replace: '{{ image_tag }}' }
+        - { regexp: '__REPLICAS__', replace: '{{ replicas }}' }
+        - { regexp: '__NODE_PORT__', replace: '{{ node_port }}' }
+
+    - name: Apply PostgreSQL database manifest
+      ansible.builtin.command: kubectl apply -n {{ target_env }} -f {{ deploy_dir }}/db.yaml
+
+    - name: Wait for PostgreSQL rollout
+      ansible.builtin.command: kubectl rollout status deployment/postgres -n {{ target_env }} --timeout=120s
+
+    - name: Apply client-notes-api manifest
+      ansible.builtin.command: kubectl apply -n {{ target_env }} -f {{ deploy_dir }}/backend.yaml
+
+    - name: Wait for client-notes-api rollout
+      ansible.builtin.command: kubectl rollout status deployment/client-notes-api -n {{ target_env }} --timeout=180s
+
+    - name: Show deployed pods and services
+      ansible.builtin.command: kubectl get pods,svc -n {{ target_env }} -o wide
+      register: k8s_status
+
+    - name: Print deployment status
+      ansible.builtin.debug:
+        var: k8s_status.stdout_lines
