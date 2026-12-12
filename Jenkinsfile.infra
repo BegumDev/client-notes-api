@@ -1,0 +1,25 @@
+pipeline {
+    agent any
+
+    environment {
+        ANSIBLE_HOST_KEY_CHECKING = 'False'
+    }
+
+    stages {
+        stage('Verify Cluster Connectivity') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    sh 'ansible all -i ansible/inventory.ini -m ping'
+                }
+            }
+        }
+
+        stage('Provision K3s Cluster & Monitoring Server') {
+            steps {
+                sshagent(credentials: ['ec2-ssh-key']) {
+                    sh 'ansible-playbook -i ansible/inventory.ini ansible/setup-cluster.yml'
+                }
+            }
+        }
+    }
+}
