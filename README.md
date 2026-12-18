@@ -76,18 +76,18 @@ Triggered automatically via **GitHub Webhook** whenever code is pushed to `main`
 
 ## 5. Live Environment & Monitoring Endpoints
 
-In K3s, `NodePort` services expose the assigned port across **all cluster nodes**, while `kube-proxy` routes incoming traffic internally to the active pods:
+In K3s, `NodePort` services (`:30082` QA, `:30080` Prod) expose the assigned port across **all cluster nodes**, while `kube-proxy` routes incoming traffic internally to the active pods. To ensure reliable access on networks that block custom TCP ports (such as university Wi-Fi or mobile data), **port 80** Ingress/Nginx proxy URLs (`nip.io`) are also configured:
 
-| Environment / Service | Pod / Container Distribution | Port | Endpoint | Worker Node 1 (`16.16.94.36`) | Worker Node 2 (`16.170.15.25`) | Monitoring (`13.53.50.198`) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | `NodePort :30082` | **Swagger UI** | `http://16.16.94.36:30082/q/swagger-ui` | `http://16.170.15.25:30082/q/swagger-ui` | N/A |
-| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | `NodePort :30082` | **Readiness Health** | `http://16.16.94.36:30082/q/health/ready` | `http://16.170.15.25:30082/q/health/ready` | N/A |
-| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | `NodePort :30082` | **Prometheus Metrics** | `http://16.16.94.36:30082/q/metrics` | `http://16.170.15.25:30082/q/metrics` | Scraped internally |
-| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | `NodePort :30080` | **Swagger UI** | `http://16.16.94.36:30080/q/swagger-ui` | `http://16.170.15.25:30080/q/swagger-ui` | N/A |
-| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | `NodePort :30080` | **Readiness Health** | `http://16.16.94.36:30080/q/health/ready` | `http://16.170.15.25:30080/q/health/ready` | N/A |
-| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | `NodePort :30080` | **Prometheus Metrics** | `http://16.16.94.36:30080/q/metrics` | `http://16.170.15.25:30080/q/metrics` | Scraped internally |
-| **Prometheus** | `prom/prometheus:latest` | `TCP :9090` | **Metrics UI & Targets** | N/A | N/A | `http://13.53.50.198:9090` |
-| **Grafana** | `grafana/grafana:latest` | `TCP :3000` | **Dashboards UI** | N/A | N/A | `http://13.53.50.198:3000` |
+| Environment / Service | Pod / Container Distribution | Endpoint | Port 80 URL (Recommended / Firewall-Friendly) | Direct NodePort / Port URL (Backup) |
+| :--- | :--- | :--- | :--- | :--- |
+| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | **Swagger UI** | `http://qa.16.16.94.36.nip.io/q/swagger-ui/#/` | `http://16.16.94.36:30082/q/swagger-ui` |
+| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | **Readiness Health** | `http://qa.16.16.94.36.nip.io/q/health/ready` | `http://16.16.94.36:30082/q/health/ready` |
+| **QA** (`namespace: qa`) | `1` API pod + `1` Postgres pod | **Prometheus Metrics** | `http://qa.16.16.94.36.nip.io/q/metrics` | `http://16.16.94.36:30082/q/metrics` |
+| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | **Swagger UI** | `http://prod.16.16.94.36.nip.io/q/swagger-ui/#/` | `http://16.16.94.36:30080/q/swagger-ui` |
+| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | **Readiness Health** | `http://prod.16.16.94.36.nip.io/q/health/ready` | `http://16.16.94.36:30080/q/health/ready` |
+| **Production** (`namespace: prod`) | `2` HA API pods + `1` Postgres pod | **Prometheus Metrics** | `http://prod.16.16.94.36.nip.io/q/metrics` | `http://16.16.94.36:30080/q/metrics` |
+| **Prometheus** | `prom/prometheus:latest` | **Metrics UI & Targets** | `http://prometheus.13.53.50.198.nip.io/targets` | `http://13.53.50.198:9090` |
+| **Grafana** | `grafana/grafana:latest` | **Dashboards UI** | `http://grafana.13.53.50.198.nip.io` | `http://13.53.50.198:3000` |
 
 ---
 
