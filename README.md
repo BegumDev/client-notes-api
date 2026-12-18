@@ -27,7 +27,7 @@ The platform runs across four AWS EC2 Amazon Linux 2023 (`t3.small`) instances c
 
 ---
 
-## 2. Infrastructure Provisioning (`Jenkinsfile.infra` & Ansible)
+## 2. Infrastructure Provisioning (`Jenkinsfile.infra` & Ansible) testing
 
 Infrastructure bootstrapping is decoupled from daily application releases into a dedicated, idempotent pipeline (`Jenkinsfile.infra`):
 - **`ansible/inventory.ini`:** Defines the `k8s_master`, `k8s_workers`, and `monitoring` host groups along with their public and private VPC IPs.
