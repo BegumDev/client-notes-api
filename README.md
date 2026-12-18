@@ -2,7 +2,7 @@
 
 `client-notes-api` is a lightweight RESTful microservice designed for client-facing developers (Forward Deployed Engineers / Solutions Engineers) to record, query, update, and clean up engagement context notes per client. It provides an immediate, structured view of where work was last left off, active blockers, workarounds, and engagement status across handoffs.
 
-## Technology Stack
+## Technology Stack test 
 - **Language & Runtime:** Java 21
 - **Framework:** Quarkus (REST Jackson, Hibernate ORM with Panache)
 - **Database & Migrations:** PostgreSQL 16 + Flyway SQL Migrations
